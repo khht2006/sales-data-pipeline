@@ -1,0 +1,11 @@
+# Generated data and output - not worth committing
+data/*.db
+data/input/*.csv
+output/*.html
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+venv/
+.venv/

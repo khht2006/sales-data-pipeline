@@ -1,0 +1,138 @@
+# Data quality checks.
+#
+# These live in a config file instead of in the code so you can add a check
+# without touching Python. Each one turns into a SQL query.
+#
+# severity:
+#   error   -> something is really wrong. Don't update the dashboard.
+#   warning -> worth looking at, but still fine to publish.
+#
+# Tip: set limits based on what the data normally does, not on what you wish
+# it did. A check that fails every single day is a check everyone ignores.
+
+checks:
+
+  # --- Did we actually get data? -----------------------------------------
+  - name: we_have_orders
+    type: min_rows
+    table: clean_orders
+    limit: 100
+    severity: error
+
+  - name: we_have_items
+    type: min_rows
+    table: clean_items
+    limit: 100
+    severity: error
+
+  - name: we_have_products
+    type: min_rows
+    table: clean_products
+    limit: 10
+    severity: error
+
+  # --- Missing values ----------------------------------------------------
+  - name: every_order_has_an_id
+    type: not_null
+    table: clean_orders
+    column: order_id
+    limit: 0                # 0% of rows may be empty
+    severity: error
+
+  - name: most_orders_have_a_customer
+    type: not_null
+    table: clean_orders
+    column: customer_id
+    limit: 2                # up to 2% is normal (guest checkout)
+    severity: warning
+
+  - name: every_product_has_a_cost
+    type: not_null
+    table: clean_products
+    column: cost
+    limit: 0
+    severity: error
+    note: Without a cost we can't work out profit, so it would look too high.
+
+  # --- Duplicates --------------------------------------------------------
+  #
+  # We check the RAW table, not the clean one. The clean table already
+  # removed duplicates, so checking it would always pass and tell us nothing.
+  - name: source_sent_duplicate_orders
+    type: unique
+    table: raw_orders
+    column: order_id
+    limit: 0
+    severity: warning
+    note: Our cleaning step handles these, so it's just worth knowing about.
+
+  - name: products_csv_has_no_duplicates
+    type: unique
+    table: raw_products
+    column: sku
+    limit: 0
+    severity: error
+    note: A duplicate SKU means finance's export is wrong. Ask for a new one.
+
+  - name: cleaning_removed_all_duplicates
+    type: unique
+    table: clean_orders
+    column: order_id
+    limit: 0
+    severity: error
+    note: If this fails, OUR code is broken and totals would be doubled.
+
+  # --- Values that don't make sense --------------------------------------
+  - name: currencies_are_ones_we_know
+    type: in_set
+    table: clean_orders
+    column: currency
+    values: [USD, CAD, EUR, GBP]
+    limit: 1
+    severity: warning
+
+  - name: quantities_are_positive
+    type: range
+    table: clean_items
+    column: quantity
+    min: 1
+    max: 1000
+    limit: 1
+    severity: warning
+
+  - name: prices_are_positive
+    type: range
+    table: clean_items
+    column: price
+    min: 0.01
+    max: 10000
+    limit: 1
+    severity: warning
+
+  # --- Do the tables match each other? -----------------------------------
+  - name: items_belong_to_a_real_order
+    type: matches
+    table: clean_items
+    column: order_id
+    other_table: clean_orders
+    other_column: order_id
+    limit: 0
+    severity: error
+
+  - name: items_use_a_real_product
+    type: matches
+    table: clean_items
+    column: sku
+    other_table: clean_products
+    other_column: sku
+    limit: 1
+    severity: warning
+    note: Sometimes a product is sold before finance adds it to the list.
+
+
+# Anomaly detection: instead of a fixed limit, compare each day to the other
+# days. This catches "today is weird" even when no rule was broken.
+watch_for_anomalies:
+  table: daily_sales
+  date_column: order_date
+  columns: [revenue_usd, orders]
