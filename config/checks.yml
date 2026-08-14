@@ -1,138 +1,207 @@
-# Data quality checks.
+# Data quality checks on the CMHC warehouse.
 #
-# These live in a config file instead of in the code so you can add a check
-# without touching Python. Each one turns into a SQL query.
+# The CMHC project already runs 21,245 checks, but they all ask ONE question:
+# "do our totals match the numbers Statistics Canada published?" That's a
+# great question and it catches maths errors.
+#
+# It does not catch structural problems: a broken join, a duplicated
+# dimension row, a month that silently went missing. Those are what these
+# checks are for. The two sets complement each other.
 #
 # severity:
-#   error   -> something is really wrong. Don't update the dashboard.
-#   warning -> worth looking at, but still fine to publish.
-#
-# Tip: set limits based on what the data normally does, not on what you wish
-# it did. A check that fails every single day is a check everyone ignores.
+#   error   -> the dashboard would be wrong. Stop, don't publish.
+#   warning -> worth a look, publish anyway.
 
 checks:
 
-  # --- Did we actually get data? -----------------------------------------
-  - name: we_have_orders
+  # --- Did we actually get the data? ------------------------------------
+  - name: housing_facts_arrived
     type: min_rows
-    table: clean_orders
-    limit: 100
+    table: fact_housing_activity
+    limit: 100000
     severity: error
+    note: 311k rows is normal. A tiny number means a partial export.
 
-  - name: we_have_items
+  - name: arrears_facts_arrived
     type: min_rows
-    table: clean_items
-    limit: 100
+    table: fact_mortgage_arrears
+    limit: 1000
     severity: error
 
-  - name: we_have_products
+  - name: geography_dimension_arrived
     type: min_rows
-    table: clean_products
-    limit: 10
+    table: dim_geography
+    limit: 50
     severity: error
 
-  # --- Missing values ----------------------------------------------------
-  - name: every_order_has_an_id
-    type: not_null
-    table: clean_orders
-    column: order_id
-    limit: 0                # 0% of rows may be empty
-    severity: error
-
-  - name: most_orders_have_a_customer
-    type: not_null
-    table: clean_orders
-    column: customer_id
-    limit: 2                # up to 2% is normal (guest checkout)
-    severity: warning
-
-  - name: every_product_has_a_cost
-    type: not_null
-    table: clean_products
-    column: cost
-    limit: 0
-    severity: error
-    note: Without a cost we can't work out profit, so it would look too high.
-
-  # --- Duplicates --------------------------------------------------------
+  # --- Are the dimension keys really unique? ----------------------------
   #
-  # We check the RAW table, not the clean one. The clean table already
-  # removed duplicates, so checking it would always pass and tell us nothing.
-  - name: source_sent_duplicate_orders
+  # A dimension is meant to have one row per thing. If a key appears twice,
+  # every join to it silently doubles the facts - and the total just looks
+  # like a good month.
+  - name: geography_keys_unique
     type: unique
-    table: raw_orders
-    column: order_id
-    limit: 0
-    severity: warning
-    note: Our cleaning step handles these, so it's just worth knowing about.
-
-  - name: products_csv_has_no_duplicates
-    type: unique
-    table: raw_products
-    column: sku
+    table: dim_geography
+    column: geography_key
     limit: 0
     severity: error
-    note: A duplicate SKU means finance's export is wrong. Ask for a new one.
 
-  - name: cleaning_removed_all_duplicates
+  - name: date_keys_unique
     type: unique
-    table: clean_orders
-    column: order_id
+    table: dim_date
+    column: date_key
     limit: 0
     severity: error
-    note: If this fails, OUR code is broken and totals would be doubled.
 
-  # --- Values that don't make sense --------------------------------------
-  - name: currencies_are_ones_we_know
-    type: in_set
-    table: clean_orders
-    column: currency
-    values: [USD, CAD, EUR, GBP]
-    limit: 1
-    severity: warning
+  - name: dwelling_type_keys_unique
+    type: unique
+    table: dim_dwelling_type
+    column: dwelling_type_key
+    limit: 0
+    severity: error
 
-  - name: quantities_are_positive
-    type: range
-    table: clean_items
-    column: quantity
-    min: 1
-    max: 1000
-    limit: 1
-    severity: warning
-
-  - name: prices_are_positive
-    type: range
-    table: clean_items
-    column: price
-    min: 0.01
-    max: 10000
-    limit: 1
-    severity: warning
-
-  # --- Do the tables match each other? -----------------------------------
-  - name: items_belong_to_a_real_order
+  # --- Do the facts point at real dimension rows? -----------------------
+  #
+  # This is the check that catches a broken join. Every key in the fact
+  # table must exist in its dimension, or those rows vanish from the report.
+  - name: facts_have_a_real_date
     type: matches
-    table: clean_items
-    column: order_id
-    other_table: clean_orders
-    other_column: order_id
+    table: fact_housing_activity
+    column: date_key
+    other_table: dim_date
+    other_column: date_key
     limit: 0
     severity: error
 
-  - name: items_use_a_real_product
+  - name: facts_have_a_real_place
     type: matches
-    table: clean_items
-    column: sku
-    other_table: clean_products
-    other_column: sku
+    table: fact_housing_activity
+    column: geography_key
+    other_table: dim_geography
+    other_column: geography_key
+    limit: 0
+    severity: error
+
+  - name: facts_have_a_real_stage
+    type: matches
+    table: fact_housing_activity
+    column: stage_key
+    other_table: dim_construction_stage
+    other_column: stage_key
+    limit: 0
+    severity: error
+
+  - name: arrears_have_a_real_region
+    type: matches
+    table: fact_mortgage_arrears
+    column: arrears_region_key
+    other_table: dim_arrears_region
+    other_column: arrears_region_key
+    limit: 0
+    severity: error
+
+  # --- Are the values sensible? -----------------------------------------
+  - name: unit_counts_are_not_negative
+    type: range
+    table: fact_housing_activity
+    column: units
+    min: 0
+    max: 500000
+    limit: 0
+    severity: error
+    note: You cannot start a negative number of houses.
+
+  - name: arrears_rate_is_a_percentage
+    type: range
+    table: fact_mortgage_arrears
+    column: arrears_rate
+    min: 0
+    max: 100
+    limit: 0
+    severity: error
+
+  - name: national_starts_are_plausible
+    type: range
+    table: national_monthly
+    column: starts
+    min: 1000
+    max: 60000
+    limit: 0
+    severity: error
+    note: >
+      A business tripwire. Canada starts roughly 15,000-25,000 homes a month.
+      Well outside that means a join went wrong, not that the market moved.
+
+  - name: national_starts_have_no_gaps_in_values
+    type: not_null
+    table: national_monthly
+    column: starts
+    limit: 0
+    severity: error
+
+  # --- Has any series quietly stopped? ----------------------------------
+  #
+  # These exist because of a real bug found while building this. A column can
+  # be perfectly valid - no nulls, joins intact, values sensible - and simply
+  # STOP a few years ago. Every other check passes and the dashboard shows a
+  # stale number as if it were current. Only comparing where a column ends
+  # against where the table ends catches it.
+  - name: starts_series_is_current
+    type: series_current
+    table: national_monthly
+    column: starts
+    date_column: year_month
+    limit: 2
+    severity: error
+
+  - name: completions_series_is_current
+    type: series_current
+    table: national_monthly
+    column: completions
+    date_column: year_month
+    limit: 9
+    severity: warning
+    note: >
+      Completions are reported later than starts, so this one legitimately
+      lags. 9 months is the tolerance; beyond that something has changed.
+
+  - name: under_construction_is_current
+    type: series_current
+    table: metro_pipeline
+    column: under_construction
+    date_column: year_month
+    limit: 2
+    severity: error
+
+  - name: backlog_is_plausible
+    type: range
+    table: metro_pipeline
+    column: backlog_months
+    min: 5
+    max: 40
+    limit: 0
+    severity: error
+    note: >
+      Another business tripwire. If backlog months goes wild it usually means
+      a stock got summed like a flow, which is exactly the bug that produced
+      4.4 million homes under construction on the first attempt.
+
+  # --- Did the fact table land on unknown dimension members? -------------
+  #
+  # CMHC puts a "-1 / Unknown" row in each dimension so no fact is ever
+  # orphaned. That's good practice, but if lots of facts land on it, the
+  # place-name matching upstream has gone wrong.
+  - name: few_facts_land_on_unknown_place
+    type: no_unknown_key
+    table: fact_housing_activity
+    column: geography_key
     limit: 1
     severity: warning
-    note: Sometimes a product is sold before finance adds it to the list.
 
 
-# Anomaly detection: instead of a fixed limit, compare each day to the other
-# days. This catches "today is weird" even when no rule was broken.
+# Look for months that are unusual compared to the other months, and for
+# months missing from the series entirely.
 watch_for_anomalies:
-  table: daily_sales
-  date_column: order_date
-  columns: [revenue_usd, orders]
+  table: national_monthly
+  date_column: year_month
+  columns: [starts, completions]

@@ -1,9 +1,8 @@
-# Generated data and output - not worth committing
-data/*.db
-data/input/*.csv
+# Generated - rebuilt every run
+data/*.duckdb
+data/*.duckdb.wal
 output/*.html
 
-# Python
 __pycache__/
 *.pyc
 .pytest_cache/
