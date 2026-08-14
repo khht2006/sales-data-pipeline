@@ -5,9 +5,7 @@ mistakes, and builds a dashboard — but **refuses to publish numbers it doesn't
 trust**.
 
 Built with Python, SQL (SQLite), pandas and matplotlib.
-
-![Python](https://img.shields.io/badge/python-3.9+-blue)
-![Tests](https://img.shields.io/badge/tests-17%20passing-green)
+Tested on Python 3.12 on Windows.
 
 ---
 
